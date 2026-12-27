@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "app.web.my_khata_748bd.twa",
+        "sha256_cert_fingerprints": ["50:AF:E2:56:3C:E3:39:22:04:97:93:61:4E:1B:1F:3A:F7:4D:91:DB:5F:9E:31:88:7E:1B:76:99:C5:3B:54:05"]
+      }
+    }]
