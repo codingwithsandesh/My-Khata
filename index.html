@@ -1,0 +1,203 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>My Khata Book</title>
+<meta name="claude:search" content="A personal khata book (udhaar diary) for recording money lent and borrowed, with interest, repayments, person-wise accounts and WhatsApp messages. Looks like a simple notebook.">
+<style>
+:root{color-scheme:light;--bg:#fff;--fg:#1c1c1c;--mu:#666;--ln:#e4e4e4;--g:#137a3b;--r:#c0261c;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#151515;--fg:#eee;--mu:#aaa;--ln:#333;--g:#5fd68a;--r:#ff7b70}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#151515;--fg:#eee;--mu:#aaa;--ln:#333;--g:#5fd68a;--r:#ff7b70}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:12px 16px 150px}
+input,select,textarea,button{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--ln);border-radius:8px;padding:10px}
+input,select,textarea{width:100%}label{display:block;font-size:13px;color:var(--mu);margin-top:8px}
+button,a.b{cursor:pointer;display:inline-block;margin:6px 4px 0 0}a.b{border:1px solid var(--ln);border-radius:8px;padding:10px;color:var(--fg);text-decoration:none}
+.row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--ln)}.tap{cursor:pointer}
+.g{color:var(--g)}.r{color:var(--r)}small{color:var(--mu);display:block}b.n{font-size:20px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:var(--bg);border-top:1px solid var(--ln);padding-bottom:env(safe-area-inset-bottom,0)}
+nav button{flex:1;border:0;margin:0;padding:14px 2px}nav .on{font-weight:700;text-decoration:underline}
+#add{position:fixed;right:16px;bottom:calc(64px + env(safe-area-inset-bottom,0px));background:var(--fg);color:var(--bg);border-radius:30px;padding:14px 20px;font-weight:700}
+#sheet{position:fixed;inset:0;background:var(--bg);overflow:auto;padding:env(safe-area-inset-top,0) 0 40px;z-index:2}[hidden]{display:none!important}
+@media print{nav,#add,button,a.b{display:none!important}}
+#v::after{content:"Developed by Sandesh J. Heda";display:block;text-align:center;color:var(--mu);font-size:12px;margin-top:24px}
+</style></head><body>
+<main id="v">Loading your khata…</main><button id="add" data-a="new" hidden>+ Add Transaction</button>
+<nav id="nav"></nav><div id="sheet" hidden><main id="s"></main></div>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script><script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script><script>
+//CALC
+const DAY=864e5,num=s=>Date.parse(s+'T00:00:00Z')/DAY,iso=n=>new Date(n*DAY).toISOString().slice(0,10);
+function addM(n,k){const d=new Date(n*DAY),y=d.getUTCFullYear(),m=d.getUTCMonth()+k;return Date.UTC(y,m,Math.min(d.getUTCDate(),new Date(Date.UTC(y,m+1,0)).getUTCDate()))/DAY}
+function months(S,d){const a=new Date(S*DAY),b=new Date(d*DAY);let k=(b.getUTCFullYear()-a.getUTCFullYear())*12+b.getUTCMonth()-a.getUTCMonth();if(addM(S,k)>d)k--;const x=addM(S,k);return k+(d-x)/(addM(S,k+1)-x)}
+function calc(t,today){
+const I=t.int,as=num(today),pays=(t.pays||[]).filter(p=>p.date<=today);
+let P=t.amt,acc=0,cap=0,bad=false,paid=0,S=0,end=0,cur=0;
+const ev=pays.map(p=>({d:num(p.date),p}));
+if(I){S=num(I.start);end=Math.max(S,Math.min(as,I.end?num(I.end):as));cur=S;
+if(I.comp)for(let k=I.comp;addM(S,k)<=end;k+=I.comp)ev.push({d:addM(S,k)})}
+const accrue=d=>{if(!I)return;const to=Math.max(cur,Math.min(d,end));const u=I.freq=='d'?to-cur:(months(S,to)-months(S,cur))/(I.freq=='y'?12:1);acc+=(P+cap)*I.rate*u/100;cur=to};
+const round=()=>acc=Math.round(acc+1e-6);
+ev.sort((a,b)=>a.d-b.d||(a.p?0:1)-(b.p?0:1));
+for(const e of ev){accrue(e.d);round();if(e.p){if(e.p.i>acc||e.p.p>P)bad=true;acc-=e.p.i;P-=e.p.p;cap=Math.max(0,cap-e.p.i);paid+=e.p.i+e.p.p}else cap=acc}
+accrue(end);round();
+const due=Math.max(0,acc-(t.waived||0)),out=P+due;
+const got=pays.reduce((s,p)=>s+p.i,0);
+return{P,due,out,paid,bad,total:got+due,end:I?iso(end):today,status:out<=0?'Fully Settled':t.due&&t.due<today?'Overdue':paid?'Partially Paid':'Pending'}}
+function dur(a,b){const S=num(a),E=num(b),m=Math.floor(months(S,E));return`${m/12|0}y ${m%12}m ${E-addM(S,m)}d`}
+//END
+const now=()=>{const d=new Date();return iso(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/DAY)};
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+let data={},col=null,tab='Home',q='',flt='All Transactions',side='g',flashPid=null,person=null,hide=false,flash=null,assets=null,ready=false,msg=null;
+const rs=p=>'₹'+(p/100).toLocaleString('en-IN',{maximumFractionDigits:2}),M=p=>hide?'₹••••':rs(p);
+const paise=v=>Math.round(Number(v||0)*100),fd=d=>d?new Date(d+'T00:00').toLocaleDateString('en-IN',{day:'2-digit',month:'short',year:'numeric'}):'—';
+const key=t=>t.name.trim().replace(/\s+/g,' ').toLowerCase(),all=()=>Object.values(data),live=()=>all().filter(t=>!t.deleted),C=t=>calc(t,now());
+const ic={'Fully Settled':'🟢','Partially Paid':'🟡',Pending:'🔵',Overdue:'🔴'};
+async function save(t){data[t.id]=t;render();try{if(col)await col.doc(t.id).set(t);else localStorage.khata=JSON.stringify(data)}catch(e){alertBox('NOT saved. Check your connection, then save again or copy a backup from Settings.')}}
+function totals(l){const o={g:0,t:0,gi:0,ti:0,go:0,to:0,gp:0,tp:0};for(const t of l){const c=C(t),k=t.type;o[k]+=t.amt;o[k+'i']+=c.due;o[k+'o']+=c.out;o[k+'p']+=c.paid}return o}
+const line=(a,v,cl='')=>`<div class="row"><span>${a}</span><b class="n ${cl}">${v}</b></div>`;
+const net=n=>`<b class="${n<0?'r':'g'}">${M(Math.abs(n))}<small>${n<0?'You pay':n>0?'You receive':'Settled'}</small></b>`;
+const txRow=t=>{const c=C(t),g=t.type=='g';return`<div class="row tap" data-a="tx" data-id="${esc(t.id)}"><span>${esc(t.name)}<small>${fd(t.date)} · ${g?'You gave':'You took'} ${M(t.amt)} · ${ic[c.status]} ${c.status}${t.due?' · due '+fd(t.due):''}</small></span><b class="${g?'g':'r'}">${M(c.out)}<small>${g?'To receive':'To pay'}</small></b></div>`};
+function people(){const m={};for(const t of live())(m[key(t)]??=[]).push(t);return Object.entries(m)}
+const W={g:['🟢 Money Given — To Receive','Total Given','Received Back','Still to Receive','+ Give Money','+ Receive Payment','Money Given','Payment Received'],t:['🔴 Money Taken — To Pay','Total Borrowed','Repaid','Still to Pay','+ Take Money','+ Make Repayment','Money Borrowed','Money Repaid']};
+const card=(k,o)=>line(W[k][1],M(o[k]))+line(W[k][2],M(o[k+'p']))+line('Outstanding Interest',M(o[k+'i']))+line(W[k][3],M(o[k+'o']),k=='g'?'g':'r');
+const acts=k=>`<button data-a="type" data-id="${k}" class="${k=='g'?'g':'r'}">${W[k][4]}</button><button data-a="payfor" data-id="${k}">${W[k][5]}</button>`;
+const prow=(t,p)=>`<div class="row tap" data-a="tx" data-id="${esc(t.id)}"><span>${W[t.type][7]} · ${esc(t.name)}<small>${fd(p.date)} · against ${fd(t.date)} loan of ${M(t.amt)}</small></span><b>−${M(p.p+p.i)}</b></div>`;
+function list(){
+const hit=(t,a='')=>(t.name+' '+t.phone+' '+t.amt/100+' '+a).toLowerCase().includes(q.toLowerCase());
+if(tab=='Home'||tab=='People'){const P=people().filter(([,l])=>l.some(t=>hit(t))).map(([k,l])=>{const o=totals(l);return`<div class="row tap" data-a="person" data-id="${esc(k)}"><span>${esc(l[0].name)}<small>To receive ${M(o.go)} · To pay ${M(o.to)}</small></span>${net(o.go-o.to)}</div>`}).join('')||'<p>No people yet.</p>';
+if(tab=='People')return P;
+const sec=(h,l)=>l.length?`<h3>${h}</h3>`+l.map(txRow).join(''):'';
+const open=live().filter(t=>hit(t)&&t.due&&C(t).out>0).sort((a,b)=>a.due.localeCompare(b.due));
+return`<h3>People</h3>${P}`+sec('Overdue',open.filter(t=>t.due<now()))+sec('Upcoming',open.filter(t=>t.due>=now()).slice(0,5))}
+const rows=[],type={'Money Given':'g','Money Taken':'t'}[flt],pay={'Payments Received':'g','Payments Made':'t'}[flt];
+for(const t of all()){if(!!t.deleted!=(flt=='Deleted'))continue;const c=C(t);
+if(!pay&&(flt=='All Transactions'||flt=='Deleted'||t.type==type||c.status==flt||(flt=='Settled Transactions'&&c.out<=0)||(flt=='Interest'&&t.int)||(flt=='No interest'&&!t.int))&&hit(t))rows.push([t.date,t.amt,t.name,txRow(t)]);
+if(flt=='All Transactions'||t.type==pay)for(const x of t.pays||[])if(hit(t,(x.p+x.i)/100))rows.push([x.date,x.p+x.i,t.name,prow(t,x)])}
+const f=$('#from')?.value,to=$('#to')?.value,o=$('#sort')?.value;
+return rows.filter(x=>(!f||x[0]>=f)&&(!to||x[0]<=to)).sort((a,b)=>o=='amount'?b[1]-a[1]:o=='name'?a[2].localeCompare(b[2]):b[0].localeCompare(a[0])).map(x=>x[3]).join('')||'<p>Nothing found.</p>'}
+function render(){if(!ready)return;
+$('#nav').innerHTML=['Home','People','Transactions','Settings'].map(x=>`<button data-a="tab" data-id="${x}" class="${x==tab?'on':''}">${x}</button>`).join('');
+$('#add').hidden=false;const o=totals(live());let h=col?'':'<small>⚠️ Saved on this device only. Copy a backup regularly.</small>';
+if(person){const l=live().filter(t=>key(t)==person);if(!l.length){person=null;return render()}const p=totals(l),mine=l.filter(t=>t.type==side),cs=mine.map(C);
+const st=!mine.length?'—':cs.every(c=>c.out<=0)?'Fully Settled':cs.some(c=>c.status=='Overdue')?'Overdue':cs.some(c=>c.paid)?'Partially Paid':'Pending';
+const hist=mine.flatMap(t=>[[t.date,W[side][6],M(t.amt),t,t.int?t.int.rate+'% interest':'No interest'],...(t.pays||[]).map(x=>[x.date,W[side][7],'−'+M(x.p+x.i),t,x.note])]).sort((a,b)=>a[0].localeCompare(b[0]));
+h+=`<button data-a="back">← Back</button><h2>${esc(l[0].name)}</h2><small>${esc(l[0].phone)}</small>`+['g','t'].map(k=>`<button data-a="side" data-id="${k}" style="${k==side?'font-weight:700;border-color:var(--fg)':''}">${k=='g'?'🟢 Money Given':'🔴 Money Taken'}</button>`).join('')+(flash&&data[flash]?'<p class="g">Saved ✓ <button data-a="shareNew">Share on WhatsApp</button></p>':'')+`<div>${acts(side)}</div>`+line(W[side][3],M(p[side+'o']),side=='g'?'g':'r')+line('Status',st)+`<details><summary>Totals and interest</summary>${card(side,p)}</details>`+'<h3>History</h3>'+hist.map(([d,n,a,t,note])=>`<div class="row tap" data-a="tx" data-id="${esc(t.id)}"><span>${n}<small>${fd(d)} · ${esc(note)}</small></span><b>${a}</b></div>`).join('')+`<div class="row">Net with this person ${net(p.go-p.to)}</div><button data-a="shareP">Share on WhatsApp</button>`}
+else if(tab=='Settings')h+=`<h2>Settings</h2><button data-a="link">Link Google / phone</button><button data-a="out">Sign out</button><button data-a="pin">App lock (PIN)</button><button data-a="hide">${hide?'Show':'Hide'} balances</button><button data-a="theme">Light / Dark</button><h3>Backup and export</h3><button data-a="backup">Backup</button><button data-a="restore">Restore</button><button data-a="csv">CSV (for Excel)</button><p><small>For PDF or printing, use the artifact menu: Export → PDF.</small></p>`;
+else{if(tab=='Home')h+=line('🟢 To Receive',M(o.go),'g')+line('🔴 To Pay',M(o.to),'r')+`<div class="row">Net Balance ${net(o.go-o.to)}</div>`;
+h+=`<input id="q" placeholder="Search name, mobile or amount" value="${esc(q)}">`;
+if(tab=='Transactions')h+=`<select id="flt">${['All Transactions','Money Given','Money Taken','Payments Received','Payments Made','Settled Transactions','Pending','Partially Paid','Overdue','Interest','No interest','Deleted'].map(x=>`<option ${x==flt?'selected':''}>${x}</option>`).join('')}</select><label>From<input type="date" id="from"></label><label>To<input type="date" id="to"></label><label>Sort<select id="sort"><option>date</option><option>amount</option><option>name</option></select></label>`;
+h+='<div id="l"></div>'}
+$('#v').innerHTML=h;if($('#l'))$('#l').innerHTML=list()}
+const open=h=>{$('#s').innerHTML='<button data-a="close">✕ Close</button>'+h;$('#sheet').hidden=false},close=()=>$('#sheet').hidden=true;
+const alertBox=m=>open(`<p>${esc(m)}</p>`);
+const inp=(l,n,type='text',v='',x='')=>`<label>${l}<input name="${n}" type="${type}" value="${esc(v)}" ${x}></label>`;
+const sel=(l,n,o,v)=>`<label>${l}<select name="${n}">${o.map(([a,b])=>`<option value="${a}" ${a==v?'selected':''}>${b}</option>`).join('')}</select></label>`;
+const methods=v=>sel('Payment method','method',['Cash','UPI','Bank transfer','Other'].map(x=>[x,x]),v);
+const val=n=>$(`#s [name=${n}]`).value.trim();
+let cur=null;
+function form(type,t){cur={type,id:t?.id};const I=t?.int;
+open(`<h2 class="${type=='g'?'g':'r'}">${type=='g'?'I Gave Money':'I Took Money'}</h2>${inp('Full name','name','text',t?.name,'list="pl"')}<datalist id="pl">${people().map(([,l])=>`<option value="${esc(l[0].name)}">`).join('')}</datalist>${inp('Amount (₹)','amt','number',t?.amt?t.amt/100:'','inputmode="decimal" step="0.01"')}${inp('Mobile number','phone','tel',t?.phone)}${inp('Date','date','date',t?.date||now())}${sel('Interest applicable','has',[['n','No'],['y','Yes']],I?'y':'n')}<div id="io" ${I?'':'hidden'}>${inp('Interest rate (%)','rate','number',I?.rate,'step="0.01"')}${sel('Rate is per','freq',[['m','Month'],['d','Day'],['y','Year']],I?.freq)}${sel('Type','comp',[[0,'Simple'],[1,'Compound monthly'],[3,'Compound quarterly'],[12,'Compound yearly']],I?.comp)}${inp('Interest starts (blank = transaction date)','start','date',I?.start)}${inp('Calculate until (blank = today)','end','date',I?.end)}</div><details><summary>More details</summary>${inp('Expected repayment date','due','date',t?.due)}${methods(t?.method)}${inp('Purpose','purpose','text',t?.purpose)}${inp('Additional notes','note','text',t?.note)}${assets?inp('Payment screenshot / receipt','file','file','','accept="image/*,application/pdf"'):''}</details><p id="pre"></p><button data-a="save">Save</button><p id="e" class="r"></p>`)}
+const file=async()=>{const f=$('#s [name=file]')?.files[0];return f?(await assets.upload(f)).id:null};
+function preview(){const e=$('#pre');if(!e)return;const amt=paise(val('amt')),rate=+val('rate'),start=val('start')||val('date');if(val('has')!='y'||!(amt>0)||!(rate>0)||!start)return e.textContent='';const c=calc({amt,date:val('date'),int:{rate,freq:val('freq'),comp:+val('comp'),start,end:val('end')}},now());e.textContent=`Interest till ${fd(c.end)}: ${rs(c.total)} · Total: ${rs(amt+c.total)}`}
+async function submit(){if(cur.busy)return;const old=data[cur.id],name=val('name'),amt=paise(val('amt')),date=val('date'),has=val('has')=='y',rate=+val('rate'),start=val('start')||date,end=val('end'),due=val('due'),phone=val('phone');
+const fail=m=>$('#e').textContent=m;
+if(!name)return fail('Enter the name.');if(!(amt>0))return fail('Enter an amount above zero.');if(!date||date>now())return fail('Date cannot be empty or in the future.');if(phone&&phone.replace(/\D/g,'').length<10)return fail('Enter at least 10 digits for mobile.');if(due&&due<date)return fail('Repayment date is before the transaction date.');if(has&&!(rate>0))return fail('Enter the interest rate.');if(has&&(start<date||(end&&end<start)))return fail('Check the interest dates.');
+const t={...old,id:cur.id||crypto.randomUUID(),type:cur.type,name,phone,amt,date,due,method:val('method'),note:val('note'),purpose:val('purpose'),pays:old?.pays||[],int:has?{rate,freq:val('freq'),comp:+val('comp'),start,end}:null,waived:has?old?.waived||0:0};
+if(t.pays.some(p=>p.date<date)||C(t).bad)return fail('This change conflicts with repayments already recorded.');
+if(!old&&live().some(x=>key(x)==key(t)&&x.amt==amt&&x.date==date&&x.type==t.type)&&!cur.dup){cur.dup=true;return fail('Same entry already exists. Tap Save again to add it anyway.')}
+cur.busy=true;try{const f=await file();if(f)t.file=f}catch{cur.busy=false;return fail('Receipt could not be uploaded. Remove it or try again.')}close();person=key(t);flash=t.id;flashPid=null;side=t.type;save(t);scrollTo(0,0)}
+const link2=f=>`<a class="b" target="_blank" href="/_blob/${encodeURIComponent(f)}">View receipt</a>`;
+function detail(id){const t=data[id],c=C(t);cur={id};
+open(`<h2>${esc(t.name)}</h2>${t.deleted?'':''}`+line(t.type=='g'?'Given':'Borrowed',M(t.amt))+line('Date',fd(t.date))+(t.int?line('Rate',`${t.int.rate}% / ${{d:'day',m:'month',y:'year'}[t.int.freq]}, ${t.int.comp?'compound':'simple'}`)+line('Calculated until',fd(c.end))+line('Duration',dur(t.int.start,c.end))+line('Total interest',M(c.total))+line('Total with interest',M(t.amt+c.total)):'')+line(t.type=='g'?'Received':'Repaid',M(c.paid))+line('Principal left',M(c.P))+line('Interest left',M(c.due))+line('Outstanding',M(c.out),t.type=='g'?'g':'r')+line('Status',ic[c.status]+' '+c.status)+`<small>${esc(t.method)} ${esc(t.purpose)} ${esc(t.note)}</small>${t.file?link2(t.file):''}`+(t.pays||[]).map(p=>`<div class="row"><span>${fd(p.date)} · ${esc(p.method)}<small>Principal ${M(p.p)}, interest ${M(p.i)} ${esc(p.note)}</small>${p.file?link2(p.file):''}</span><span><button data-a="rcpt" data-id="${esc(p.id)}">Share</button><button data-a="editpay" data-id="${esc(p.id)}">Edit</button><button data-a="delpay" data-id="${esc(p.id)}">✕</button></span></div>`).join('')+(t.deleted?'<button data-a="undel">Restore</button>':`${c.out>0?'<button data-a="pay">Record repayment</button>':''}<button data-a="share">Share on WhatsApp</button>${!t.int&&!t.pays.length&&targets(t).length?'<button data-a="conv">This was actually a repayment</button>':''}<button data-a="rem">Reminder</button><button data-a="edit">Edit</button>${t.int&&!t.int.end?'<button data-a="stop">Stop interest</button>':''}${c.due?'<button data-a="waive">Waive interest</button>':''}<button data-a="del">Delete</button>`))}
+const L={en:['Hello','Here are your transaction details.','Amount Given','Amount Borrowed','Date','Interest Rate','Calculated Until','Total Interest','Amount Received','Amount Repaid','Repayment Date','Total Outstanding','Kindly verify and tell me if anything is different. Thank you.','This is a gentle reminder about the pending payment. Please ignore if already paid.','Payment received. Thank you.','I have made a payment.'],
+hi:['नमस्ते','आपके लेन-देन का विवरण:','दी गई रकम','उधार ली गई रकम','तारीख','ब्याज दर','गणना की तारीख तक','कुल ब्याज','प्राप्त रकम','चुकाई गई रकम','लौटाने की तारीख','कुल बकाया','कृपया जाँच लें, कोई अंतर हो तो बताएँ। धन्यवाद।','बकाया भुगतान की याद दिलाना चाहता हूँ। भुगतान हो चुका हो तो अनदेखा करें।','भुगतान मिल गया। धन्यवाद।','मैंने भुगतान कर दिया है।'],
+mr:['नमस्कार','तुमच्या व्यवहाराचा तपशील:','दिलेली रक्कम','उसनी घेतलेली रक्कम','तारीख','व्याज दर','या तारखेपर्यंत हिशोब','एकूण व्याज','मिळालेली रक्कम','परत केलेली रक्कम','परतफेडीची तारीख','एकूण बाकी','कृपया तपासा आणि काही फरक असल्यास कळवा. धन्यवाद.','बाकी रकमेची आठवण करून देत आहे. पैसे दिले असल्यास दुर्लक्ष करा.','रक्कम मिळाली. धन्यवाद.','मी पैसे दिले आहेत.'],
+hl:['Hello','Aapke transaction ki details:','Diye gaye paise','Udhaar liye paise','Date','Byaj dar','Hisaab kab tak','Total byaj','Mile hue paise','Chukaye hue paise','Lautane ki date','Total baaki','Please check kar lijiye, koi farak ho toh batayein. Thank you.','Pending payment ka ek chhota sa reminder. Payment ho gaya ho toh ignore karein.','Payment mil gaya. Thank you.','Maine payment kar diya hai.']};
+function text(lg){const w=L[lg],{kind,id,pid}=msg;
+if(kind=='person'){const l=live().filter(t=>key(t)==person),o=totals(l),n=o.go-o.to;return`${w[0]} ${l[0].name},\n${w[1]}\n`+l.map(t=>`• ${w[t.type=='g'?2:3]} ${rs(t.amt)} (${fd(t.date)}): ${w[11]} ${rs(C(t).out)}`).join('\n')+`\n\n${w[11]} (net): ${rs(Math.abs(n))}${n<0?' (I have to pay)':n>0?' (I have to receive)':''}\n${w[12]}`}
+const t=data[id],c=C(t),g=t.type=='g',h=`${w[0]} ${t.name},\n`;
+if(kind=='rcpt'){const p=t.pays.find(x=>x.id==pid),X={en:['Original Amount','This Payment','Outstanding Interest','Status','Payment Date'],hi:['मूल रकम','यह भुगतान','बाकी ब्याज','स्थिति','भुगतान की तारीख'],mr:['मूळ रक्कम','हे पेमेंट','बाकी व्याज','स्थिती','पेमेंटची तारीख'],hl:['Original amount','Is baar ka payment','Baaki byaj','Status','Payment date']}[lg];return h+`${w[g?14:15]}\n\n💰 ${X[0]}: ${rs(t.amt)}\n📅 ${w[4]}: ${fd(t.date)}\n✅ ${X[1]}: ${rs(p.p+p.i)}\n📆 ${X[4]}: ${fd(p.date)} (${p.method})\n📈 ${X[2]}: ${rs(c.due)}\n💵 ${w[g?8:9]}: ${rs(c.paid)}\n\n${w[11]}: ${rs(c.out)}\n${ic[c.status]} ${X[3]}: ${c.status}`}
+if(kind=='rem')return h+(g?w[13]:w[1])+`\n${w[11]}: ${rs(c.out)}\n${w[10]}: ${fd(t.due)}`;
+return h+`${w[1]}\n${w[g?2:3]}: ${rs(t.amt)}\n${w[4]}: ${fd(t.date)}\n`+(t.int?`${w[5]}: ${t.int.rate}% / ${{d:'day',m:'month',y:'year'}[t.int.freq]} (${t.int.comp?'compound':'simple'})\n${w[6]}: ${fd(c.end)} (${dur(t.int.start,c.end)})\n${w[7]}: ${rs(c.total)}\n`:'')+`${w[g?8:9]}: ${rs(c.paid)}\n${t.due?w[10]+': '+fd(t.due)+'\n':''}${w[11]}: ${rs(c.out)}\n\n${w[12]}`}
+function share(kind,extra){msg={kind,id:cur?.id,...extra};const phone=(kind=='person'?live().find(t=>key(t)==person&&t.phone)?.phone:data[msg.id].phone)||'';let n=phone.replace(/\D/g,'').replace(/^0/,'');msg.n=n.length==10?'91'+n:n;
+open(`${sel('Language','lg',[['en','English'],['hi','हिन्दी'],['mr','मराठी'],['hl','Hinglish']],'en')}<textarea name="m" rows="14"></textarea><button data-a="copy">Copy</button><a class="b" id="wa" target="_blank" rel="noopener">Open WhatsApp</a>`);$('#s [name=lg]').value='en';fill()}
+const link=()=>$('#wa').href=`https://wa.me/${msg.n}?text=${encodeURIComponent(val('m'))}`;
+function fill(){$('#s [name=m]').value=text(val('lg'));link()}
+const box=(title,v,extra='')=>open(`<h3>${title}</h3><textarea name="b" rows="12">${esc(v)}</textarea><button data-a="copyb">Copy</button>${extra}<p id="e"></p>`);
+const copy=v=>navigator.clipboard.writeText(v).catch(()=>alertBox('Copy blocked. Select the text and copy it manually.'));
+const basis=()=>{const t=data[cur.id];return{...t,pays:t.pays.filter(p=>p.id!=cur.pid)}};
+function split(){const b=basis(),date=val('date')||now(),c=calc(b,date),a=paise(val('amt')),m=val('alloc'),used=Math.min(a,c.out);const i=m=='c'?paise(val('i')):m=='p'?used-Math.min(used,c.P):Math.min(used,c.due);return{b,c,a,i,date}}
+function payPreview(){$('#ci').hidden=val('alloc')!='c';const{b,c,a,i,date}=split(),used=Math.min(a,c.out);$('#pv').innerHTML=line('Owed now',rs(c.out))+line('Left after this payment',rs(c.out-used))+(a>c.out?`<p class="r">This is ${rs(a-c.out)} more than is owed.</p>`:'')}
+function payForm(id,pid){cur={id,pid};const t=data[id],old=t.pays.find(p=>p.id==pid);open(`<h2>${t.type=='g'?'I Received Money Back':'I Paid Money Back'} · ${esc(t.name)}</h2><small>Loan of ${rs(t.amt)} on ${fd(t.date)}</small>${inp('New payment amount (₹)','amt','number',old?(old.p+old.i)/100:'','step="0.01"')}${inp('Payment date','date','date',old?.date||now())}<div id="pv"></div><details ${old?'open':''}><summary>More options</summary>${sel('Adjust against','alloc',[['i','Interest first, then principal'],['p','Principal first, then interest'],['c','Custom split']],old?'c':'i')}<div id="ci">${inp('Interest part (₹)','i','number',old?old.i/100:'','step="0.01"')}</div>${methods(old?.method||'UPI')}${inp('Notes','note','text',old?.note)}${assets?inp('Payment proof','file','file','','accept="image/*,application/pdf"'):''}</details><button data-a="savepay">Save payment</button><p id="e" class="r"></p>`);payPreview()}
+async function savePay(){if(cur.busy)return;const t=data[cur.id];let{b,c,a,i,date}=split(),note=val('note');const fail=m=>$('#e').textContent=m;
+if(!(a>0)||date<t.date||date>now()||!(c.out>0))return fail('Check the amount and date.');
+if(a>c.out){if(cur.over!=a){cur.over=a;return fail(`Only ${rs(c.out)} is owed. Tap Save again to record ${rs(c.out)} and note the extra ${rs(a-c.out)}.`)}note+=` (extra ${rs(a-c.out)} not applied)`;a=c.out}
+if(b.pays.some(p=>p.date==date&&p.p+p.i==a)&&!cur.dup){cur.dup=true;return fail('A payment with this date and amount exists. Tap Save again if this is a second one.')}
+const old=t.pays.find(p=>p.id==cur.pid),x={...old,id:cur.pid||crypto.randomUUID(),date,p:a-i,i,method:val('method'),note},n={...t,pays:[...b.pays,x]};
+if(i<0||i>a||C(n).bad)return fail('This split or date does not fit what was owed, or conflicts with a later payment.');
+cur.busy=true;try{const f=await file();if(f)x.file=f}catch{cur.busy=false;return fail('Proof could not be uploaded.')}close();person=key(t);side=t.type;flash=t.id;flashPid=x.id;save(n)}
+const open4=k=>{const l=live().filter(t=>t.type==k&&C(t).out>0&&(!person||key(t)==person));if(l.length==1)return payForm(l[0].id);open(l.length?'<h3>Which loan?</h3>'+l.map(t=>`<div class="row tap" data-a="pick" data-id="${esc(t.id)}"><span>${esc(t.name)}<small>${fd(t.date)} · ${rs(t.amt)}</small></span><b>${rs(C(t).out)}</b></div>`).join(''):'<p>No unpaid loan here.</p>')};
+const targets=t=>live().filter(x=>x.type!=t.type&&key(x)==key(t)&&x.date<=t.date&&calc(x,t.date).out>=t.amt);
+const act={shareNew:()=>{cur={id:flash};share(flashPid?'rcpt':'tx',{pid:flashPid})},tab:id=>{flash=null;tab=id;person=null;render()},back:()=>{flash=person=null;render()},person:id=>{flash=null;person=id;side=live().some(t=>key(t)==id&&t.type=='g')?'g':'t';render()},close,
+new:()=>open(`<h2>Add${person?' · '+esc(live().find(t=>key(t)==person)?.name):''}</h2><button data-a="type" data-id="g" class="g">🟢 I Gave Money<small>Paise diye</small></button><button data-a="type" data-id="t" class="r">🔴 I Took Money<small>Paise liye</small></button><button data-a="payfor" data-id="g">🔵 I Received Money Back<small>Paise wapas mile</small></button><button data-a="payfor" data-id="t">🟠 I Paid Money Back<small>Paise wapas diye</small></button>`),
+type:id=>{const t=person&&live().find(t=>key(t)==person);form(id,t?{name:t.name,phone:t.phone}:undefined);if(t){['name','phone'].forEach(n=>$(`#s [name=${n}]`).parentElement.hidden=true);$('#s h2').textContent+=' · '+t.name;$('#s [name=amt]').focus()}},khata:()=>{person=key(data[cur.id]);close();render()},more:id=>{act.khata();act.type(id)},save:submit,tx:detail,edit:()=>form(data[cur.id].type,data[cur.id]),
+savepay:savePay,payfor:open4,pick:id=>payForm(id),pay:()=>payForm(cur.id),editpay:pid=>payForm(cur.id,pid),
+side:k=>{side=k;render()},history:k=>{tab='Transactions';flt=k=='g'?'Money Given':'Money Taken';render();scrollTo(0,0)},
+conv:()=>{const w=data[cur.id];open(`<h3>Which loan was this ${rs(w.amt)} a repayment of?</h3><small>The ${w.type=='g'?'given':'borrowed'} entry moves to Deleted and becomes a payment on the loan you tap.</small>`+targets(w).map(t=>`<button data-a="convto" data-id="${esc(t.id)}">Confirm: loan of ${rs(t.amt)}, ${fd(t.date)}</button>`).join(''))},
+convto:async id=>{const w=data[cur.id],t=data[id],i=Math.min(w.amt,calc(t,w.date).due),n={...t,pays:[...t.pays.filter(p=>p.id!=w.id),{id:w.id,date:w.date,p:w.amt-i,i,method:w.method,note:w.note||'Corrected entry'}]};if(C(n).bad)return alertBox('This conflicts with a later payment.');close();person=key(t);side=t.type;flash=null;await save(n);await save({...w,deleted:true,converted:id})},
+delpay:(pid,el)=>{if(el.textContent=='✕')return el.textContent='Delete?';const t=data[cur.id],n={...t,pays:t.pays.filter(p=>p.id!=pid)};if(C(n).bad)return alertBox('Delete the later repayments first.');save(n);detail(t.id)},
+stop:()=>{const t=data[cur.id];save({...t,int:{...t.int,end:now()<t.int.start?t.int.start:now()}});detail(t.id)},
+waive:(_,el)=>{if(el.textContent!='Confirm waive')return el.textContent='Confirm waive';const t=data[cur.id];save({...t,waived:(t.waived||0)+C(t).due,int:{...t.int,end:t.int.end||now()}});detail(t.id)},
+del:(_,el)=>{if(el.textContent!='Confirm delete')return el.textContent='Confirm delete';save({...data[cur.id],deleted:true});close()},
+undel:async()=>{const w=data[cur.id],t=data[w.converted];if(t)await save({...t,pays:t.pays.filter(p=>p.id!=w.id)});save({...w,deleted:false,converted:null});close()},
+share:()=>share('tx'),rem:()=>share('rem'),rcpt:pid=>share('rcpt',{pid}),shareP:()=>share('person'),
+copy:()=>copy(val('m')),copyb:()=>copy(val('b')),
+hide:()=>{hide=!hide;render()},theme:()=>{const r=document.documentElement,d=r.dataset.theme?r.dataset.theme=='dark':matchMedia('(prefers-color-scheme:dark)').matches;r.dataset.theme=d?'light':'dark'},
+backup:()=>box('Backup: copy and keep this safe',JSON.stringify(all())),
+restore:()=>box('Paste your backup here','','<button data-a="doRestore">Restore</button>'),
+doRestore:async()=>{let l;try{l=JSON.parse(val('b'));if(!l.every(t=>/^[\w-]+$/.test(t.id)&&t.name!=null&&Number.isInteger(t.amt)&&t.date&&['g','t'].includes(t.type)))throw 0;l.forEach(C)}catch{return $('#e').textContent='This is not a valid backup.'}close();for(const t of l)if(!data[t.id])await save(t)},
+csv:()=>box('CSV: paste into a .csv file or Excel',['Name,Mobile,Type,Date,Principal,Interest due,Repaid,Outstanding,Status',...live().map(t=>{const c=C(t);return[t.name,t.phone,t.type=='g'?'Given':'Borrowed',t.date,t.amt/100,c.due/100,c.paid/100,c.out/100,c.status].map(x=>'"'+String(x).replace(/^[=+\-@]/,"'$&").replace(/"/g,'""')+'"').join(',')}),...live().flatMap(t=>t.pays.map(p=>[t.name,t.phone,W[t.type][7],p.date,(p.p+p.i)/100].join(',').replace(/^[=+\-@]/,"'$&")))].join('\n'))};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&ready)act[b.dataset.a](b.dataset.id,b)});
+document.addEventListener('input',e=>{const x=e.target;if(x.id=='q')q=x.value;if(x.id=='flt')flt=x.value;if($('#l')&&['q','flt','from','to','sort'].includes(x.id))$('#l').innerHTML=list();
+if(x.name=='has')$('#io').hidden=x.value!='y';if(x.name=='lg')fill();if($('#pre'))preview();if(x.name=='m')link();
+if(x.name=='name'){const t=live().find(t=>key(t)==x.value.trim().toLowerCase());if(t&&!val('phone'))$('#s [name=phone]').value=t.phone}
+if($('#pv'))payPreview();});
+const CONFIG={apiKey: "AIzaSyA0GagbKLFDl7ukcV9JlqkbSgJsxHdtv6Y",
+  authDomain: "my-khata-748bd.firebaseapp.com",
+  projectId: "my-khata-748bd",
+  storageBucket: "my-khata-748bd.firebasestorage.app",
+  messagingSenderId: "853079403436",
+  appId: "1:853079403436:web:ec4f64c5763f09b7cca809",
+  measurementId: "G-8C6R4FJZK3"
+};
+firebase.initializeApp(CONFIG);const auth=firebase.auth(),fs=firebase.firestore();fs.enablePersistence().catch(()=>{});
+let confirmOtp=null,captcha=null,linking=false;
+const phoneUI=`<label>Phone number with country code<input id="ph" type="tel" value="+91"></label><button id="send">Send OTP</button><label>OTP<input id="otp" inputmode="numeric"></label><button id="verify">Verify</button><div id="cap"></div><p id="ae" class="r"></p>`;
+const err=e=>$('#ae').textContent=e.message;
+const google=()=>{const p=new firebase.auth.GoogleAuthProvider();return linking?auth.currentUser.linkWithPopup(p).then(()=>alertBox('Google linked.')):auth.signInWithPopup(p)};
+document.addEventListener('click',async e=>{const id=e.target.id;try{
+if(id=='goog')await google();
+if(id=='send'){const n=$('#ph').value.replace(/\s/g,'');captcha??=new firebase.auth.RecaptchaVerifier('cap',{size:'invisible'});confirmOtp=linking?await auth.currentUser.linkWithPhoneNumber(n,captcha):await auth.signInWithPhoneNumber(n,captcha);$('#ae').textContent='OTP sent.'}
+if(id=='verify'&&confirmOtp){await confirmOtp.confirm($('#otp').value.trim());if(linking)alertBox('Phone linked.')}
+}catch(x){err(x);captcha?.clear();captcha=null;if($('#cap'))$('#cap').innerHTML=''}});
+act.link=()=>{linking=true;captcha=null;open(`<h3>Link another login</h3><button id="goog">Link Google</button>${phoneUI}`)};
+act.out=async()=>{await auth.signOut();await fs.terminate();await fs.clearPersistence().catch(()=>{});location.reload()};
+let stop=null;
+auth.onAuthStateChanged(u=>{linking=false;captcha=null;stop?.();
+if(!u){ready=false;data={};col=null;$('#nav').innerHTML='';$('#add').hidden=true;$('#v').innerHTML=`<h2>My Khata Book</h2><p>Sign in or sign up to keep your records safe.</p><button id="goog">Continue with Google</button>${phoneUI}`;return}
+const ref=fs.collection('users/'+u.uid+'/entries');
+col={doc:id=>({set:t=>{ref.doc(id).set(t).catch(()=>alertBox('NOT saved online. Please try again.'));return Promise.resolve()}})};
+$('#v').textContent='Loading your khata…';
+stop=ref.onSnapshot({includeMetadataChanges:true},q=>{if(!ready&&q.metadata.fromCache&&!q.docs.length)return;data={};q.docs.forEach(d=>data[d.id]=d.data());ready=true;render()},err)});
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+</script><script>
+const getPin=()=>{try{return localStorage.khataPin||''}catch{return''}};
+const hash=async v=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode('khata:'+v)))].join('.');
+const lockEl=document.body.appendChild(document.createElement('div'));lockEl.id='lock';lockEl.hidden=true;
+lockEl.style.cssText='position:fixed;inset:0;background:var(--bg);z-index:20;padding:80px 24px;text-align:center';
+lockEl.innerHTML='<h2>🔒 Khata locked</h2><input id="lp" type="password" inputmode="numeric" maxlength="6" placeholder="Enter PIN" style="max-width:220px"><p class="r" id="le"></p>';
+const setLock=on=>{lockEl.hidden=!on;for(const i of['v','nav','add','sheet'])document.getElementById(i).inert=on;if(on){$('#lp').value='';$('#le').textContent='';$('#lp').focus()}};
+$('#lp').addEventListener('input',async e=>{const v=e.target.value;if(v.length<4)return;if(await hash(v)==getPin())setLock(false);else if(v.length==6)$('#le').textContent='Wrong PIN';else $('#le').textContent=''});
+let left=0;document.addEventListener('visibilitychange',()=>{if(document.hidden)left=Date.now();else if(getPin()&&Date.now()-left>60000)setLock(true)});
+act.pin=()=>open(`<h3>App lock</h3><small>A screen lock for this device only. If you forget the PIN, clearing this site’s browser data removes it, so take a backup first.</small>${getPin()?'<button data-a="pinoff">Turn off PIN</button>':inp('New PIN (4 to 6 digits)','pin','password','','inputmode="numeric" maxlength="6"')+'<button data-a="pinsave">Turn on PIN</button>'}<p id="e" class="r"></p>`);
+act.pinsave=async()=>{const v=val('pin');if(!/^\d{4,6}$/.test(v))return $('#e').textContent='Use 4 to 6 digits.';try{localStorage.khataPin=await hash(v);alertBox('PIN lock is on.')}catch{$('#e').textContent='This browser cannot save a PIN.'}};
+act.pinoff=()=>{localStorage.removeItem('khataPin');alertBox('PIN lock is off.')};
+if(getPin())setLock(true);
+</script></body></html>

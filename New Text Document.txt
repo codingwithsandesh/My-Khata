@@ -1,0 +1,3 @@
+npm install -g firebase-tools
+firebase login
+firebase deploy --project my-khata-748bd
